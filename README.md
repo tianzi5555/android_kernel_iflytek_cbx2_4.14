@@ -12,7 +12,7 @@ CI 会在 GitHub Actions 上浅克隆科大讯飞官方开源内核
 
 | 目标 | 实现方式 |
 |---|---|
-| **CPU 最高频率提高，但仍走正常调度** | 不改 governor、不锁频。只把 A75 / A55 的硬件 PLL 档位表补齐到 2.314 GHz / 2.106 GHz，并在 `cpufreq` OPP 表里加上对应档位；日常仍由 `schedutil` 按负载自己调 |
+| **CPU 最高频率提高，但仍走正常调度** | 不改 governor、不锁频、**也不改 DTB 的 OPP 行**。原厂 `dvfs-tbl` 的顶档映射 MPLL 硬件索引 **5**，所以直接把索引 5 的分频值改大：A55 `1820 → 1976 MHz`、A75 `1820 → 2028 MHz`（开机默认），索引 6/7 作为备用槽预填 `2106 / 2184 / 2314 MHz`，可运行时切换。governor 仍在原有档位间正常升降 |
 | **CPU / GPU 电压可运行时调整** | 新增 `/sys/kernel/ud710_oc/*` 节点，直接改硬件 gear 表与 `TOP_DVFS_APB` 寄存器 |
 | **GPU 突破 800 MHz** | 启动时把 `gpll` 从 800 MHz 提到 960 MHz（GPU 最高档 idx10 用的就是这个 PLL） |
 | **硬件温控墙可调** | `sprd_thermal` 增加 `sprd_thermal_set_otp_temp()`，OTP 门槛默认仍是 120 °C，可在 75–165 °C 或直接关闭 |
