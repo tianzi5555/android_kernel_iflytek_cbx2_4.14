@@ -72,7 +72,7 @@ def main():
                     # unquoted form used by SPRD:
                     #   source drivers/input/touchscreen/elan/KERNEL_DIFF_CONFIG_COMMON
                     target = raw.split()[0].rstrip(",")
-                if not target or target.startswith("$"):
+                if not target or "$" in target:
                     continue
                 # SPRD writes `source` targets relative to the KERNEL TREE ROOT
                 # (e.g. `drivers/input/touchscreen/elan/KERNEL_DIFF_CONFIG_COMMON`),
