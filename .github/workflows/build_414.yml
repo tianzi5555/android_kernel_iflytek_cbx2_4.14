@@ -18,9 +18,20 @@ jobs:
     timeout-minutes: 120
     env:
       KSRC: linux
+      LOG: ${{ github.workspace }}/steps.log
+      TC_URL: https://mirrors.edge.kernel.org/pub/tools/crosstool/files/bin/x86_64/4.9.4/x86_64-gcc-4.9.4-nolibc-aarch64-linux.tar.xz
+
     steps:
       - name: Checkout CI patches & config
         uses: actions/checkout@v4
+
+      - name: Free disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc \
+                     /opt/hostedtoolcache/CodeQL /usr/local/share/boost 2>/dev/null || true
+          df -h / | tail -2
+          nproc
+          free -m | head -2
 
       - name: Install build dependencies
         run: |
@@ -30,46 +41,41 @@ jobs:
             gcc-9-aarch64-linux-gnu gcc-9 \
             bc bison flex libssl-dev libelf-dev python3 git curl xz-utils
 
-      # The device kernel was built with GCC 4.9.x (`/proc/version` on the tablet
-      # says "gcc version 4.9.x 20150123 (prerelease) (GCC)"). 4.14 trees break
-      # with modern GCC (e.g. lib/lockref.c: "unable to generate reloads for"),
-      # so pin the vendor-matching cross compiler here.
-      - name: Cache GCC 4.9 aarch64 cross toolchain
-        id: tc49
+      # The tablet kernel was built with GCC 4.9.x (see /proc/version:
+      # "gcc version 4.9.x 20150123 (prerelease) (GCC)"). 4.14 code hits
+      # compiler-internal failures with modern GCC (e.g. lib/lockref.c
+      # "unable to generate reloads for"), so prefer a 4.9 cross compiler.
+      # kernel.org's crosstool "nolibc" build is purpose-made for kernels:
+      # small, self-contained, and the only thing we compile with it is the kernel.
+      - name: Cache kernel.org GCC 4.9.4 nolibc aarch64 toolchain
         uses: actions/cache@v4
         with:
           path: /opt/tc49
-          key: gcc49-aarch64-2017.01-v1
+          key: tc49-nolibc-aarch64-4.9.4-v1
 
-      - name: Install GCC 4.9 aarch64 cross toolchain
+      - name: Install GCC 4.9.4 cross toolchain
         run: |
           set -o pipefail
-          LOG="$GITHUB_WORKSPACE/steps.log"
           {
-            echo "== step: install gcc 4.9 =="
-            uname -m
-            if [ -x /opt/tc49/bin/aarch64-linux-gnu-gcc ]; then
-              echo "cached hit"
-              /opt/tc49/bin/aarch64-linux-gnu-gcc --version | head -1
+            echo "== step: install toolchain =="
+            if [ -x /opt/tc49/bin/../.. ] && ls /opt/tc49/bin/*-gcc >/dev/null 2>&1; then
+              echo "cache hit"
             else
-              URL="https://releases.linaro.org/components/toolchain/binaries/4.9-2017.01/aarch64-linux-gnu/gcc-linaro-4.9.4-2017.01-x86_64_aarch64-linux-gnu.tar.xz"
-              echo "download: $URL"
-              curl -fL --retry 6 --retry-delay 10 --retry-all-errors -o /tmp/tc49.tar.xz "$URL"
+              echo "download $TC_URL"
+              curl -fL --retry 6 --retry-delay 10 --retry-all-errors -o /tmp/tc49.tar.xz "$TC_URL"
               ls -l /tmp/tc49.tar.xz
-              file /tmp/tc49.tar.xz || true
+              xz -t /tmp/tc49.tar.xz && echo "xz integrity OK"
+              sudo rm -rf /opt/tc49
               sudo mkdir -p /opt/tc49
               sudo tar -xf /tmp/tc49.tar.xz -C /opt/tc49 --strip-components=1
-              echo "extracted:"; ls /opt/tc49/bin | head -5
-              /opt/tc49/bin/aarch64-linux-gnu-gcc --version | head -1
             fi
-            echo "== step: install gcc 4.9 END OK =="
+            ls /opt/tc49/bin | head -8
+            PREFIX=$(basename "$(ls /opt/tc49/bin/*-gcc | head -1)" | sed 's/gcc$//')
+            echo "detected prefix: [$PREFIX]"
+            echo "$PREFIX" > prefix.txt
+            /opt/tc49/bin/${PREFIX}gcc --version | head -1
+            echo "== step: install toolchain END OK =="
           } 2>&1 | tee -a "$LOG"
-
-      - name: Free disk space
-        run: |
-          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc \
-                     /opt/hostedtoolcache/CodeQL /usr/local/share/boost 2>/dev/null || true
-          df -h /
 
       - name: Clone official iFLYTEK 4.14.98 kernel
         run: |
@@ -80,26 +86,30 @@ jobs:
 
       - name: Apply CB-X2 OC / ZRAM / module-compat patches
         run: |
-          cp patches/ud710_oc.c "$KSRC/drivers/soc/sprd/ud710_oc.c"
-          python3 patches/apply_patches.py "$KSRC"
-          python3 patches/fix_kconfig.py "$KSRC"
-          cp config/cbx2_414.config "$KSRC/.config"
+          set -o pipefail
+          {
+            echo "== step: apply patches =="
+            cp patches/ud710_oc.c "$KSRC/drivers/soc/sprd/ud710_oc.c"
+            python3 patches/apply_patches.py "$KSRC"
+            python3 patches/fix_kconfig.py "$KSRC"
+            cp config/cbx2_414.config "$KSRC/.config"
+            echo "== step: apply patches END OK =="
+          } 2>&1 | tee -a "$LOG"
 
       - name: Configure
         run: |
           cd "$KSRC"
-          export ARCH=arm64
-          export CROSS_COMPILE=aarch64-linux-gnu-
-          LOG="$GITHUB_WORKSPACE/steps.log"
           set -o pipefail
           {
             echo "== step: configure =="
-            CC_BIN=/opt/tc49/bin/aarch64-linux-gnu-gcc
+            PREFIX=$(cat ../prefix.txt)
+            echo "CROSS_COMPILE=${PREFIX}"
+            export ARCH=arm64 CROSS_COMPILE="$PREFIX"
+            CC_BIN=/opt/tc49/bin/${PREFIX}gcc
             HOST_BIN=$(command -v gcc)
-            "$CC_BIN" --version | head -1 || true
-            "$HOST_BIN" --version | head -1 || true
-            echo "$CC_BIN" > ../CC.txt ; echo "$HOST_BIN" >> ../CC.txt
-            make ARCH=arm64 CROSS_COMPILE=$CROSS_COMPILE \
+            echo "$CC_BIN" > ../CC.txt; echo "$HOST_BIN" >> ../CC.txt
+            "$CC_BIN" --version | head -1
+            make ARCH=arm64 CROSS_COMPILE="$PREFIX" \
                  CC="$CC_BIN" HOSTCC="$HOST_BIN" HOSTCFLAGS="-fcommon" \
                  olddefconfig 2>&1 | tail -20
             echo "--- key config ---"
@@ -111,21 +121,22 @@ jobs:
         id: compile
         run: |
           cd "$KSRC"
-          export ARCH=arm64
-          export CROSS_COMPILE=aarch64-linux-gnu-
+          PREFIX=$(cat ../prefix.txt)
+          export ARCH=arm64 CROSS_COMPILE="$PREFIX"
           CC_BIN=$(sed -n 1p ../CC.txt)
           HOST_BIN=$(sed -n 2p ../CC.txt)
           set -o pipefail
-          # GCC 4.9 does not know several -Wno-* options that GCC >= 9 needs,
-          # so pass the warning suppressions only when a modern cross compiler is
-          # actually in use.
+          # GCC 4.9 does not accept several -Wno-* options that GCC >= 9 needs.
           KCF=""
-          if "$CC_BIN" --version | head -1 | grep -qE '4\.[0-9]'; then
-            echo "using GCC 4.9 -> no extra -Wno flags"
-          else
-            KCF="-Wno-attribute-alias -Wno-address-of-packed-member -Wno-stringop-overflow -Wno-array-bounds -Wno-restrict -Wno-missing-attributes -Wno-incompatible-pointer-types"
+          if ! "$CC_BIN" --version | head -1 | grep -qE '^[a-z0-9_]*-?gcc (GCC)? ?4\.[0-9]'; then
+            if "$CC_BIN" --version | head -1 | grep -qE '4\.[0-9]'; then
+              :
+            else
+              KCF="-Wno-attribute-alias -Wno-address-of-packed-member -Wno-stringop-overflow -Wno-array-bounds -Wno-restrict -Wno-missing-attributes -Wno-incompatible-pointer-types"
+            fi
           fi
-          make -j"$(nproc)" ARCH=arm64 CROSS_COMPILE=$CROSS_COMPILE \
+          echo "KCFLAGS=[$KCF]"
+          make -j"$(nproc)" ARCH=arm64 CROSS_COMPILE="$PREFIX" \
                CC="$CC_BIN" HOSTCC="$HOST_BIN" HOSTCFLAGS="-fcommon" \
                KCFLAGS="$KCF" \
                Image 2>&1 | tee ../build.log | tail -n 60
@@ -142,18 +153,19 @@ jobs:
             echo "- job status: ${{ job.status }}"
             echo "- compile step outcome: ${{ steps.compile.outcome }}"
             echo ""
-            echo "## environment at end"
+            echo "## environment"
             echo '```'
-            df -h / 2>&1 | tail -3
-            free -m 2>&1 | head -3
+            df -h / 2>&1 | tail -2
+            free -m 2>&1 | head -2
+            nproc
             echo '```'
-            echo "## per-step log (toolchain / configure)"
+            echo "## per-step log"
             echo '```'
             cat steps.log 2>/dev/null || echo "(no steps.log)"
             echo '```'
             echo "## error lines (grep)"
             echo '```'
-            grep -n -E "(: error:|Error [0-9]|No space left|Killed|cannot find|undefined reference|Permission denied|collect2)" build.log 2>/dev/null | tail -n 40 || echo "(no matching error line)"
+            grep -n -E "(: error:|Error [0-9]|No space left|Killed|undefined reference|collect2|not found)" build.log 2>/dev/null | tail -n 40 || true
             echo '```'
             echo "## tail of build.log (last 1200 lines)"
             echo '```'
@@ -165,58 +177,34 @@ jobs:
           git checkout -B ci-log
           git add LAST_BUILD.md
           git commit -m "ci: build log (${{ job.status }})" || true
-          # dedicated branch, force-updated every run -> no conflict with main,
-          # and it is readable without authentication via raw.githubusercontent.com
           git push --force origin HEAD:refs/heads/ci-log || true
 
       - name: Create Release with Image (success only)
         if: success()
         run: |
-          TAG="k414-${GITHUB_SHA::8}"
           cp "$KSRC/arch/arm64/boot/Image" Image
           cp "$KSRC/System.map" System.map 2>/dev/null || true
           cp "$KSRC/.config" dot_config 2>/dev/null || true
           python3 - <<'PY'
           import json, os, subprocess
-          tok = os.environ["GITHUB_TOKEN"]
-          repo = os.environ["GITHUB_REPOSITORY"]
-          tag = os.environ["TAG"] if "TAG" in os.environ else "k414-" + os.environ["GITHUB_SHA"][:8]
+          tok = os.environ["GITHUB_TOKEN"]; repo = os.environ["GITHUB_REPOSITORY"]; tag = os.environ["TAG"]
           def api(method, path, body=None):
-              cmd = ["curl", "-sS", "-H", "Authorization: token " + tok,
-                     "-H", "Accept: application/vnd.github+json", "-X", method]
-              if body is not None:
-                  cmd += ["-d", json.dumps(body)]
-              cmd.append("https://api.github.com" + path)
-              out = subprocess.run(cmd, capture_output=True, text=True).stdout
-              try:
-                  return json.loads(out)
-              except Exception:
-                  return {}
-          rel = api("POST", "/repos/%s/releases" % repo,
-                    {"tag_name": tag, "name": tag, "body": "CB-X2 4.14.98 OC kernel build"})
-          rid = rel.get("id")
-          if not rid:
-              rel = api("GET", "/repos/%s/releases/tags/%s" % (repo, tag))
-              rid = rel.get("id")
-          if not rid:
-              raise SystemExit("no release id")
-          for f in ("Image", "System.map", "dot_config", "build.log"):
-              if not os.path.exists(f):
-                  continue
-              url = rel.get("upload_url", "").split("{")[0]
-              if not url:
-                  url = "https://uploads.github.com/repos/%s/releases/%s/assets" % (repo, rid)
-              subprocess.run(["curl", "-sS", "-H", "Authorization: token " + tok,
-                              "-H", "Content-Type: application/octet-stream",
-                              "--data-binary", "@" + f,
-                              url + "?name=" + f], capture_output=True)
-              print("uploaded", f)
+              cmd = ["curl","-sS","-H","Authorization: token "+tok,
+                     "-H","Accept: application/vnd.github+json","-X",method]
+              if body is not None: cmd += ["-d", json.dumps(body)]
+              cmd.append("https://api.github.com"+path)
+              try: return json.loads(subprocess.run(cmd,capture_output=True,text=True).stdout)
+              except Exception: return {}
+          rel = api("POST","/repos/%s/releases"%repo,{"tag_name":tag,"name":tag,"body":"CB-X2 4.14.98 OC kernel"})
+          rid = rel.get("id") or api("GET","/repos/%s/releases/tags/%s"%(repo,tag)).get("id")
+          url = "https://uploads.github.com/repos/%s/releases/%s/assets" % (repo, rid)
+          for f in ("Image","System.map","dot_config","build.log"):
+              if os.path.exists(f):
+                  subprocess.run(["curl","-sS","-H","Authorization: token "+tok,
+                                  "-H","Content-Type: application/octet-stream",
+                                  "--data-binary","@"+f, url+"?name="+f], capture_output=True)
+                  print("uploaded", f)
           PY
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAG: k414-${{ github.sha }}
-
-      - name: Show release assets
-        if: success()
-        run: |
-          echo "release tag: k414-${GITHUB_SHA::8}"
