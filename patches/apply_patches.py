@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 import os
+import re
 import sys
 
 root = sys.argv[1]
@@ -165,3 +166,26 @@ def patch_module_c(txt):
     return txt
 
 patch_file("kernel/module.c", patch_module_c)
+
+# 6. scripts/dtc/Makefile: this tree mixes a post-5.x dtc with a 4.14 kbuild.
+#    4.14's scripts/Makefile.host honours HOSTLOADLIBES_<prog>; the vendor Makefile
+#    sets HOSTLDLIBS_dtc (a 5.x name), so -lyaml never reaches the linker and dtc
+#    fails with ~28 undefined yaml_* symbols once /usr/include/yaml.h exists.
+#    YAML output is irrelevant for building Image -> pin NO_YAML, drop yamltree.
+def patch_dtc_makefile(txt):
+    pat = re.compile(
+        r"ifeq\s*\(\$\(wildcard /usr/include/yaml\.h\),\)\s*\n"
+        r".*?\nendif\s*\n", re.S)
+    new = (
+        "# CB-X2: force NO_YAML. This tree ships post-5.x dtc helpers but builds\n"
+        "# with a 4.14 kbuild, where HOSTLDLIBS_dtc is ignored (the 4.14 name is\n"
+        "# HOSTLOADLIBES_<prog>), so -lyaml never reaches the linker and dtc dies\n"
+        "# with undefined yaml_* symbols. YAML output is unused for Image.\n"
+        "HOST_EXTRACFLAGS += -DNO_YAML\n"
+    )
+    new_txt, n = pat.subn(new, txt, count=1)
+    if n != 1:
+        raise SystemExit("scripts/dtc/Makefile: yaml block not found")
+    return new_txt
+
+patch_file("scripts/dtc/Makefile", patch_dtc_makefile)
