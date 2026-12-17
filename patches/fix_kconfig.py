@@ -60,15 +60,34 @@ def main():
                 if not m:
                     continue
                 raw = m.group(1).strip()
-                if not raw.startswith('"'):
+                if not raw:
                     continue
-                target = raw.split('"')[1] if raw.count('"') >= 2 else ""
+                if raw.startswith('"'):
+                    parts = raw.split('"')
+                    target = parts[1] if len(parts) >= 2 else ""
+                elif raw.startswith("'"):
+                    parts = raw.split("'")
+                    target = parts[1] if len(parts) >= 2 else ""
+                else:
+                    # unquoted form used by SPRD:
+                    #   source drivers/input/touchscreen/elan/KERNEL_DIFF_CONFIG_COMMON
+                    target = raw.split()[0].rstrip(",")
                 if not target or target.startswith("$"):
                     continue
-                cands = [os.path.join(base, target), os.path.join(root, target)]
+                # SPRD writes `source` targets relative to the KERNEL TREE ROOT
+                # (e.g. `drivers/input/touchscreen/elan/KERNEL_DIFF_CONFIG_COMMON`),
+                # while mainline uses tree-root paths too. A bare name (no slash)
+                # is the only case that means "next to this Kconfig".
+                if "/" in target:
+                    cands = [os.path.join(root, target),
+                             os.path.join(base, target)]
+                    dest = cands[0]
+                else:
+                    cands = [os.path.join(base, target),
+                             os.path.join(root, target)]
+                    dest = cands[0]
                 if any(os.path.exists(c) for c in cands):
                     continue
-                dest = cands[0]
                 os.makedirs(os.path.dirname(dest), exist_ok=True)
                 if not os.path.exists(dest):
                     open(dest, "w").close()
@@ -79,6 +98,9 @@ def main():
     print("placeholder Kconfig sources created: %d" % len(created))
     for c in created[:40]:
         print("  + " + c)
+
+    elan = os.path.join(root, "drivers/input/touchscreen/elan/KERNEL_DIFF_CONFIG_COMMON")
+    print("elan placeholder exists: %s" % os.path.exists(elan))
 
 
 if __name__ == "__main__":
