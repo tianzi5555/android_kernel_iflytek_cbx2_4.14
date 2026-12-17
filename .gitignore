@@ -1,0 +1,9 @@
+# APK build intermediates
+apk/build/
+*.idsig
+
+# keystore must never be published (even if the password is throwaway)
+apk/*.jks
+
+# local helpers
+publish.py

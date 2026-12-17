@@ -7,6 +7,10 @@ on:
   workflow_dispatch:
   push:
     branches: [ "main" ]
+    paths:
+      - ".github/workflows/build_414.yml"
+      - "patches/**"
+      - "config/**"
 
 jobs:
   build:
