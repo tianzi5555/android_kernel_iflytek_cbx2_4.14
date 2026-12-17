@@ -28,7 +28,32 @@ jobs:
           sudo apt-get install -y --no-install-recommends \
             gcc-aarch64-linux-gnu binutils-aarch64-linux-gnu \
             gcc-9-aarch64-linux-gnu gcc-9 \
-            bc bison flex libssl-dev libelf-dev python3 git curl
+            bc bison flex libssl-dev libelf-dev python3 git curl xz-utils
+
+      # The device kernel was built with GCC 4.9.x (`/proc/version` on the tablet
+      # says "gcc version 4.9.x 20150123 (prerelease) (GCC)"). 4.14 trees break
+      # with modern GCC (e.g. lib/lockref.c: "unable to generate reloads for"),
+      # so pin the vendor-matching cross compiler here.
+      - name: Cache GCC 4.9 aarch64 cross toolchain
+        id: tc49
+        uses: actions/cache@v4
+        with:
+          path: /opt/tc49
+          key: gcc49-aarch64-2017.01-v1
+
+      - name: Install GCC 4.9 aarch64 cross toolchain
+        run: |
+          if [ -x /opt/tc49/bin/aarch64-linux-gnu-gcc ]; then
+            echo "already cached"
+            /opt/tc49/bin/aarch64-linux-gnu-gcc --version | head -1
+            exit 0
+          fi
+          URL="https://releases.linaro.org/components/toolchain/binaries/4.9-2017.01/aarch64-linux-gnu/gcc-linaro-4.9.4-2017.01-x86_64_aarch64-linux-gnu.tar.xz"
+          curl -fL --retry 6 --retry-delay 10 --retry-all-errors -o /tmp/tc49.tar.xz "$URL"
+          ls -l /tmp/tc49.tar.xz
+          sudo mkdir -p /opt/tc49
+          sudo tar -xf /tmp/tc49.tar.xz -C /opt/tc49 --strip-components=1
+          /opt/tc49/bin/aarch64-linux-gnu-gcc --version | head -1
 
       - name: Free disk space
         run: |
@@ -55,10 +80,10 @@ jobs:
           cd "$KSRC"
           export ARCH=arm64
           export CROSS_COMPILE=aarch64-linux-gnu-
-          if command -v aarch64-linux-gnu-gcc-9 >/dev/null 2>&1; then
-            echo "CC_IS=gcc9" ; else echo "CC_IS=default"; fi
-          CC_BIN=$(command -v aarch64-linux-gnu-gcc-9 || command -v aarch64-linux-gnu-gcc)
-          HOST_BIN=$(command -v gcc-9 || command -v gcc)
+          CC_BIN=/opt/tc49/bin/aarch64-linux-gnu-gcc
+          HOST_BIN=$(command -v gcc)
+          "$CC_BIN" --version | head -1
+          "$HOST_BIN" --version | head -1
           echo "$CC_BIN" > ../CC.txt ; echo "$HOST_BIN" >> ../CC.txt
           make ARCH=arm64 CROSS_COMPILE=$CROSS_COMPILE \
                CC="$CC_BIN" HOSTCC="$HOST_BIN" HOSTCFLAGS="-fcommon" \
@@ -75,9 +100,18 @@ jobs:
           CC_BIN=$(sed -n 1p ../CC.txt)
           HOST_BIN=$(sed -n 2p ../CC.txt)
           set -o pipefail
+          # GCC 4.9 does not know several -Wno-* options that GCC >= 9 needs,
+          # so pass the warning suppressions only when a modern cross compiler is
+          # actually in use.
+          KCF=""
+          if "$CC_BIN" --version | head -1 | grep -qE '4\.[0-9]'; then
+            echo "using GCC 4.9 -> no extra -Wno flags"
+          else
+            KCF="-Wno-attribute-alias -Wno-address-of-packed-member -Wno-stringop-overflow -Wno-array-bounds -Wno-restrict -Wno-missing-attributes -Wno-incompatible-pointer-types"
+          fi
           make -j"$(nproc)" ARCH=arm64 CROSS_COMPILE=$CROSS_COMPILE \
                CC="$CC_BIN" HOSTCC="$HOST_BIN" HOSTCFLAGS="-fcommon" \
-               KCFLAGS="-Wno-attribute-alias -Wno-address-of-packed-member -Wno-stringop-overflow -Wno-array-bounds -Wno-restrict -Wno-missing-attributes -Wno-incompatible-pointer-types" \
+               KCFLAGS="$KCF" \
                Image 2>&1 | tee ../build.log | tail -n 60
           ls -l arch/arm64/boot/Image
           grep -E "ud710_oc_init|sprd_thermal_set_otp_temp" System.map || true
