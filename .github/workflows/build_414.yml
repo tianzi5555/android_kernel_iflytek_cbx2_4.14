@@ -30,6 +30,12 @@ jobs:
             gcc-9-aarch64-linux-gnu gcc-9 \
             bc bison flex libssl-dev libelf-dev python3 git curl
 
+      - name: Free disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc \
+                     /opt/hostedtoolcache/CodeQL /usr/local/share/boost 2>/dev/null || true
+          df -h /
+
       - name: Clone official iFLYTEK 4.14.98 kernel
         run: |
           git clone --depth 1 -b android_9_kernel_UD710 \
@@ -86,11 +92,18 @@ jobs:
             echo "- job status: ${{ job.status }}"
             echo "- compile step outcome: ${{ steps.compile.outcome }}"
             echo ""
+            echo "## environment at end"
             echo '```'
-            echo "--- CC ---"
-            cat CC.txt 2>/dev/null || true
-            echo "--- tail of build.log (last 400 lines) ---"
-            tail -n 400 build.log 2>/dev/null || echo "(no build.log produced)"
+            df -h / 2>&1 | tail -3
+            free -m 2>&1 | head -3
+            echo '```'
+            echo "## error lines (grep)"
+            echo '```'
+            grep -n -E "(: error:|Error [0-9]|No space left|Killed|cannot find|undefined reference|Permission denied|collect2)" build.log 2>/dev/null | tail -n 40 || echo "(no matching error line)"
+            echo '```'
+            echo "## tail of build.log (last 1200 lines)"
+            echo '```'
+            tail -n 1200 build.log 2>/dev/null || echo "(no build.log produced)"
             echo '```'
           } > LAST_BUILD.md
           git config user.name  "ci-bot"
