@@ -1,4 +1,4 @@
-name: Build CB-X2 4.14.98 OC Kernel
+﻿name: Build CB-X2 4.14.98 OC Kernel
 
 permissions:
   contents: write
@@ -20,6 +20,7 @@ jobs:
       KSRC: linux
       LOG: ${{ github.workspace }}/steps.log
       TC_URL: https://mirrors.edge.kernel.org/pub/tools/crosstool/files/bin/x86_64/4.9.4/x86_64-gcc-4.9.4-nolibc-aarch64-linux.tar.xz
+      MPFR_DEB: http://archive.ubuntu.com/ubuntu/pool/main/m/mpfr4/libmpfr4_3.1.4-1_amd64.deb
 
     steps:
       - name: Checkout CI patches & config
@@ -79,7 +80,26 @@ jobs:
             echo "TCDIR=[$TCDIR] PREFIX=[$PREFIX]"
             echo "$TCDIR"  > tcdir.txt
             echo "$PREFIX" > prefix.txt
+
+            # The kernel.org nolibc 4.9.4 cc1 links against MPFR 3.x (libmpfr.so.4),
+            # which Ubuntu 22.04 no longer ships (it has so.6). Pull the bionic
+            # libmpfr4 deb and drop the library next to the toolchain.
+            if [ ! -e /opt/tc49/lib/libmpfr.so.4 ]; then
+              echo "fetch libmpfr.so.4 (bionic)"
+              curl -fL --retry 6 --retry-delay 5 --retry-all-errors -o /tmp/mpfr4.deb "$MPFR_DEB"
+              ls -l /tmp/mpfr4.deb
+              rm -rf /tmp/mpfr4root && mkdir -p /tmp/mpfr4root
+              dpkg-deb -x /tmp/mpfr4.deb /tmp/mpfr4root
+              sudo mkdir -p /opt/tc49/lib
+              sudo cp -a /tmp/mpfr4root/usr/lib/x86_64-linux-gnu/libmpfr.so.4* /opt/tc49/lib/
+            fi
+            ls -l /opt/tc49/lib/libmpfr.so.4* || true
+
+            export LD_LIBRARY_PATH=/opt/tc49/lib:$LD_LIBRARY_PATH
             "$TCGCC" --version | head -1
+            # real smoke test: --version alone does not prove cc1 can run
+            printf 'int main(void){return 0;}\n' > /tmp/t.c
+            "$TCGCC" -c /tmp/t.c -o /tmp/t.o && echo "SMOKE OK: cc1 works"
             echo "== step: install toolchain END OK =="
           } 2>&1 | tee -a "$LOG"
 
@@ -112,6 +132,7 @@ jobs:
             TCDIR=$(cat ../tcdir.txt)
             echo "TCDIR=${TCDIR} CROSS_COMPILE=${PREFIX}"
             export ARCH=arm64 CROSS_COMPILE="$PREFIX"
+            export LD_LIBRARY_PATH=/opt/tc49/lib:$LD_LIBRARY_PATH
             CC_BIN="${TCDIR}/${PREFIX}gcc"
             export PATH="${TCDIR}:$PATH"
             HOST_BIN=$(command -v gcc)
@@ -132,6 +153,7 @@ jobs:
           PREFIX=$(cat ../prefix.txt)
           TCDIR=$(cat ../tcdir.txt)
           export ARCH=arm64 CROSS_COMPILE="$PREFIX"
+          export LD_LIBRARY_PATH=/opt/tc49/lib:$LD_LIBRARY_PATH
           export PATH="${TCDIR}:$PATH"
           CC_BIN="${TCDIR}/${PREFIX}gcc"
           HOST_BIN=$(sed -n 2p ../CC.txt)
