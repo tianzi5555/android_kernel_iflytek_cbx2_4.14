@@ -189,3 +189,14 @@ def patch_dtc_makefile(txt):
     return new_txt
 
 patch_file("scripts/dtc/Makefile", patch_dtc_makefile)
+
+# 7. drivers/devfreq/sprd/Makefile: the trace header is included as
+#    "./sprd_dfs_trace.h" from include/trace/define_trace.h, which only resolves
+#    when the source directory is on the include path. The Android build got that
+#    for free; a standalone `make` does not, so add it explicitly.
+def patch_devfreq_makefile(txt):
+    if "subdir-ccflags-y" in txt:
+        return txt
+    return txt + "\nsubdir-ccflags-y += -I$(srctree)/$(src)\n"
+
+patch_file("drivers/devfreq/sprd/Makefile", patch_devfreq_makefile)
