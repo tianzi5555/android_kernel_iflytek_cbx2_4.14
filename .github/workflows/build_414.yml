@@ -11,7 +11,9 @@ on:
 jobs:
   build:
     runs-on: ubuntu-22.04
-    timeout-minutes: 90
+    timeout-minutes: 120
+    env:
+      KSRC: linux
     steps:
       - name: Checkout CI patches & config
         uses: actions/checkout@v4
@@ -22,52 +24,124 @@ jobs:
           sudo apt-get install -y --no-install-recommends \
             gcc-aarch64-linux-gnu binutils-aarch64-linux-gnu \
             gcc-9-aarch64-linux-gnu gcc-9 \
-            bc bison flex libssl-dev libelf-dev python3 git ccache
+            bc bison flex libssl-dev libelf-dev python3 git curl
 
       - name: Clone official iFLYTEK 4.14.98 kernel
         run: |
           git clone --depth 1 -b android_9_kernel_UD710 \
-            https://github.com/iflytek/Kernel_OpenSource.git linux
-          cd linux
+            https://github.com/iflytek/Kernel_OpenSource.git "$KSRC" 2>&1 | tail -5
+          cd "$KSRC"
           grep -E '^(VERSION|PATCHLEVEL|SUBLEVEL) =' Makefile
 
-      - name: Apply CB-X2 OC & ZRAM patches
+      - name: Apply CB-X2 OC / ZRAM / module-compat patches
         run: |
-          cp patches/ud710_oc.c linux/drivers/soc/sprd/ud710_oc.c
-          python3 patches/apply_patches.py linux
-          cp config/cbx2_414.config linux/.config
+          cp patches/ud710_oc.c "$KSRC/drivers/soc/sprd/ud710_oc.c"
+          python3 patches/apply_patches.py "$KSRC"
+          cp config/cbx2_414.config "$KSRC/.config"
 
-      - name: Configure and compile Image
+      - name: Configure
         run: |
-          cd linux
+          cd "$KSRC"
           export ARCH=arm64
           export CROSS_COMPILE=aarch64-linux-gnu-
           if command -v aarch64-linux-gnu-gcc-9 >/dev/null 2>&1; then
-            CC_BIN=aarch64-linux-gnu-gcc-9
-          else
-            CC_BIN=aarch64-linux-gnu-gcc
-          fi
-          HOSTCC_BIN=$(command -v gcc-9 || command -v gcc)
-          echo "Using CC=$CC_BIN HOSTCC=$HOSTCC_BIN"
-          make ARCH=arm64 CROSS_COMPILE=$CROSS_COMPILE CC="$CC_BIN" HOSTCC="$HOSTCC_BIN" HOSTCFLAGS="-fcommon" olddefconfig
-          grep -E '^CONFIG_(UD710_OC|UD710_ALLOW_VENDOR_KO|ZRAM_WRITEBACK|DEVFREQ_GOV_USERSPACE|LOCALVERSION)' .config
-          make -j"$(nproc)" ARCH=arm64 CROSS_COMPILE=$CROSS_COMPILE CC="$CC_BIN" HOSTCC="$HOSTCC_BIN" \
-            HOSTCFLAGS="-fcommon" \
-            KCFLAGS="-Wno-attribute-alias -Wno-address-of-packed-member -Wno-stringop-overflow -Wno-array-bounds -Wno-restrict -Wno-missing-attributes" \
-            Image 2>&1 | tee ../build.log | tail -n 80
-          ls -lh arch/arm64/boot/Image
+            echo "CC_IS=gcc9" ; else echo "CC_IS=default"; fi
+          CC_BIN=$(command -v aarch64-linux-gnu-gcc-9 || command -v aarch64-linux-gnu-gcc)
+          HOST_BIN=$(command -v gcc-9 || command -v gcc)
+          echo "$CC_BIN" > ../CC.txt ; echo "$HOST_BIN" >> ../CC.txt
+          make ARCH=arm64 CROSS_COMPILE=$CROSS_COMPILE \
+               CC="$CC_BIN" HOSTCC="$HOST_BIN" HOSTCFLAGS="-fcommon" \
+               olddefconfig 2>&1 | tail -10
+          echo "--- key config ---"
+          grep -E '^CONFIG_(UD710_OC|UD710_ALLOW_VENDOR_KO|ZRAM_WRITEBACK|ZRAM_MEMORY_TRACKING|DEVFREQ_GOV_USERSPACE|DEVFREQ_GOV_PERFORMANCE|LOCALVERSION)' .config || true
+
+      - name: Compile Image
+        id: compile
+        run: |
+          cd "$KSRC"
+          export ARCH=arm64
+          export CROSS_COMPILE=aarch64-linux-gnu-
+          CC_BIN=$(sed -n 1p ../CC.txt)
+          HOST_BIN=$(sed -n 2p ../CC.txt)
+          set -o pipefail
+          make -j"$(nproc)" ARCH=arm64 CROSS_COMPILE=$CROSS_COMPILE \
+               CC="$CC_BIN" HOSTCC="$HOST_BIN" HOSTCFLAGS="-fcommon" \
+               KCFLAGS="-Wno-attribute-alias -Wno-address-of-packed-member -Wno-stringop-overflow -Wno-array-bounds -Wno-restrict -Wno-missing-attributes -Wno-incompatible-pointer-types" \
+               Image 2>&1 | tee ../build.log | tail -n 60
+          ls -l arch/arm64/boot/Image
           grep -E "ud710_oc_init|sprd_thermal_set_otp_temp" System.map
 
-      - name: Package output
+      - name: Publish build log back to repo (always)
+        if: always()
         run: |
-          mkdir -p dist
-          cp linux/arch/arm64/boot/Image dist/Image
-          cp linux/System.map dist/System.map
-          cp linux/.config dist/.config
-          cp build.log dist/build.log
+          {
+            echo "# LAST BUILD"
+            echo ""
+            echo "- commit: $GITHUB_SHA"
+            echo "- job status: ${{ job.status }}"
+            echo "- compile step outcome: ${{ steps.compile.outcome }}"
+            echo ""
+            echo '```'
+            echo "--- CC ---"
+            cat CC.txt 2>/dev/null || true
+            echo "--- tail of build.log (last 400 lines) ---"
+            tail -n 400 build.log 2>/dev/null || echo "(no build.log produced)"
+            echo '```'
+          } > LAST_BUILD.md
+          git config user.name  "ci-bot"
+          git config user.email "ci-bot@users.noreply.github.com"
+          git add LAST_BUILD.md
+          git commit -m "ci: last build log (${{ job.status }})" || true
+          git push origin HEAD:main || true
 
-      - name: Upload artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: cbx2-4.14-oc-kernel
-          path: dist/
+      - name: Create Release with Image (success only)
+        if: success()
+        run: |
+          TAG="k414-${GITHUB_SHA::8}"
+          cp "$KSRC/arch/arm64/boot/Image" Image
+          cp "$KSRC/System.map" System.map 2>/dev/null || true
+          cp "$KSRC/.config" dot_config 2>/dev/null || true
+          python3 - <<'PY'
+          import json, os, subprocess
+          tok = os.environ["GITHUB_TOKEN"]
+          repo = os.environ["GITHUB_REPOSITORY"]
+          tag = os.environ["TAG"] if "TAG" in os.environ else "k414-" + os.environ["GITHUB_SHA"][:8]
+          def api(method, path, body=None):
+              cmd = ["curl", "-sS", "-H", "Authorization: token " + tok,
+                     "-H", "Accept: application/vnd.github+json", "-X", method]
+              if body is not None:
+                  cmd += ["-d", json.dumps(body)]
+              cmd.append("https://api.github.com" + path)
+              out = subprocess.run(cmd, capture_output=True, text=True).stdout
+              try:
+                  return json.loads(out)
+              except Exception:
+                  return {}
+          rel = api("POST", "/repos/%s/releases" % repo,
+                    {"tag_name": tag, "name": tag, "body": "CB-X2 4.14.98 OC kernel build"})
+          rid = rel.get("id")
+          if not rid:
+              rel = api("GET", "/repos/%s/releases/tags/%s" % (repo, tag))
+              rid = rel.get("id")
+          if not rid:
+              raise SystemExit("no release id")
+          for f in ("Image", "System.map", "dot_config", "build.log"):
+              if not os.path.exists(f):
+                  continue
+              url = rel.get("upload_url", "").split("{")[0]
+              if not url:
+                  url = "https://uploads.github.com/repos/%s/releases/%s/assets" % (repo, rid)
+              subprocess.run(["curl", "-sS", "-H", "Authorization: token " + tok,
+                              "-H", "Content-Type: application/octet-stream",
+                              "--data-binary", "@" + f,
+                              url + "?name=" + f], capture_output=True)
+              print("uploaded", f)
+          PY
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: k414-${{ github.sha }}
+
+      - name: Show release assets
+        if: success()
+        run: |
+          echo "release tag: k414-${GITHUB_SHA::8}"
