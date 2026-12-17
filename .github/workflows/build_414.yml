@@ -74,9 +74,9 @@ jobs:
                KCFLAGS="-Wno-attribute-alias -Wno-address-of-packed-member -Wno-stringop-overflow -Wno-array-bounds -Wno-restrict -Wno-missing-attributes -Wno-incompatible-pointer-types" \
                Image 2>&1 | tee ../build.log | tail -n 60
           ls -l arch/arm64/boot/Image
-          grep -E "ud710_oc_init|sprd_thermal_set_otp_temp" System.map
+          grep -E "ud710_oc_init|sprd_thermal_set_otp_temp" System.map || true
 
-      - name: Publish build log back to repo (always)
+      - name: Publish build log to ci-log branch (always)
         if: always()
         run: |
           {
@@ -95,9 +95,12 @@ jobs:
           } > LAST_BUILD.md
           git config user.name  "ci-bot"
           git config user.email "ci-bot@users.noreply.github.com"
+          git checkout -B ci-log
           git add LAST_BUILD.md
-          git commit -m "ci: last build log (${{ job.status }})" || true
-          git push origin HEAD:main || true
+          git commit -m "ci: build log (${{ job.status }})" || true
+          # dedicated branch, force-updated every run -> no conflict with main,
+          # and it is readable without authentication via raw.githubusercontent.com
+          git push --force origin HEAD:refs/heads/ci-log || true
 
       - name: Create Release with Image (success only)
         if: success()
