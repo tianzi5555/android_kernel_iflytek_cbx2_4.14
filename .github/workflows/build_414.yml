@@ -58,22 +58,28 @@ jobs:
           set -o pipefail
           {
             echo "== step: install toolchain =="
-            if [ -x /opt/tc49/bin/../.. ] && ls /opt/tc49/bin/*-gcc >/dev/null 2>&1; then
-              echo "cache hit"
-            else
+            if ! ls /opt/tc49/bin/*-gcc >/dev/null 2>&1; then
               echo "download $TC_URL"
               curl -fL --retry 6 --retry-delay 10 --retry-all-errors -o /tmp/tc49.tar.xz "$TC_URL"
               ls -l /tmp/tc49.tar.xz
               xz -t /tmp/tc49.tar.xz && echo "xz integrity OK"
+              # tarball layout: gcc-4.9.4-nolibc/aarch64-linux/{bin,lib,...}
               sudo rm -rf /opt/tc49
               sudo mkdir -p /opt/tc49
-              sudo tar -xf /tmp/tc49.tar.xz -C /opt/tc49 --strip-components=1
+              sudo tar -xf /tmp/tc49.tar.xz -C /opt/tc49 --strip-components=2
+            else
+              echo "cache hit"
             fi
-            ls /opt/tc49/bin | head -8
-            PREFIX=$(basename "$(ls /opt/tc49/bin/*-gcc | head -1)" | sed 's/gcc$//')
-            echo "detected prefix: [$PREFIX]"
+            echo "--- toolchain bin dir ---"
+            TCGCC=$(find /opt/tc49 -maxdepth 3 -type f -name 'aarch64-linux-gcc' | head -1)
+            echo "gcc binary: $TCGCC"
+            if [ -z "$TCGCC" ]; then echo "!! toolchain binary not found"; exit 1; fi
+            TCDIR=$(dirname "$TCGCC")
+            PREFIX=$(basename "$TCGCC" | sed 's/gcc$//')
+            echo "TCDIR=[$TCDIR] PREFIX=[$PREFIX]"
+            echo "$TCDIR"  > tcdir.txt
             echo "$PREFIX" > prefix.txt
-            /opt/tc49/bin/${PREFIX}gcc --version | head -1
+            "$TCGCC" --version | head -1
             echo "== step: install toolchain END OK =="
           } 2>&1 | tee -a "$LOG"
 
@@ -103,9 +109,11 @@ jobs:
           {
             echo "== step: configure =="
             PREFIX=$(cat ../prefix.txt)
-            echo "CROSS_COMPILE=${PREFIX}"
+            TCDIR=$(cat ../tcdir.txt)
+            echo "TCDIR=${TCDIR} CROSS_COMPILE=${PREFIX}"
             export ARCH=arm64 CROSS_COMPILE="$PREFIX"
-            CC_BIN=/opt/tc49/bin/${PREFIX}gcc
+            CC_BIN="${TCDIR}/${PREFIX}gcc"
+            export PATH="${TCDIR}:$PATH"
             HOST_BIN=$(command -v gcc)
             echo "$CC_BIN" > ../CC.txt; echo "$HOST_BIN" >> ../CC.txt
             "$CC_BIN" --version | head -1
@@ -122,18 +130,19 @@ jobs:
         run: |
           cd "$KSRC"
           PREFIX=$(cat ../prefix.txt)
+          TCDIR=$(cat ../tcdir.txt)
           export ARCH=arm64 CROSS_COMPILE="$PREFIX"
-          CC_BIN=$(sed -n 1p ../CC.txt)
+          export PATH="${TCDIR}:$PATH"
+          CC_BIN="${TCDIR}/${PREFIX}gcc"
           HOST_BIN=$(sed -n 2p ../CC.txt)
           set -o pipefail
-          # GCC 4.9 does not accept several -Wno-* options that GCC >= 9 needs.
+          # GCC 4.9 does not accept several -Wno-* options that GCC >= 9 needs,
+          # so only pass them when the cross compiler is modern.
           KCF=""
-          if ! "$CC_BIN" --version | head -1 | grep -qE '^[a-z0-9_]*-?gcc (GCC)? ?4\.[0-9]'; then
-            if "$CC_BIN" --version | head -1 | grep -qE '4\.[0-9]'; then
-              :
-            else
-              KCF="-Wno-attribute-alias -Wno-address-of-packed-member -Wno-stringop-overflow -Wno-array-bounds -Wno-restrict -Wno-missing-attributes -Wno-incompatible-pointer-types"
-            fi
+          if "$CC_BIN" --version | head -1 | grep -qE '4\.[0-9]'; then
+            echo "cross gcc is 4.x -> no extra -Wno flags"
+          else
+            KCF="-Wno-attribute-alias -Wno-address-of-packed-member -Wno-stringop-overflow -Wno-array-bounds -Wno-restrict -Wno-missing-attributes -Wno-incompatible-pointer-types"
           fi
           echo "KCFLAGS=[$KCF]"
           make -j"$(nproc)" ARCH=arm64 CROSS_COMPILE="$PREFIX" \
