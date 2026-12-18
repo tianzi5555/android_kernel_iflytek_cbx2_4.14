@@ -208,12 +208,13 @@ patch_file("drivers/devfreq/sprd/Makefile", patch_devfreq_makefile)
 #      b) `#elif CONFIG_BESTSERVICE_CHARGER_MANAGER` uses an undefined macro,
 #         which trips -Werror=undef.
 def patch_charger_manager_h(txt):
-    old_field = "\tu32 discharging_max_duration_ms\n\tu32 charge_voltage_max;"
-    new_field = "\tu32 discharging_max_duration_ms;\n\tu32 charge_voltage_max;"
-    if old_field in txt:
-        txt = txt.replace(old_field, new_field, 1)
-    elif new_field not in txt:
-        raise SystemExit("charger-manager.h: discharging_max_duration_ms field not found")
+    # Tolerate any whitespace/blank lines around the field; only add the ';' once.
+    if "discharging_max_duration_ms;" not in txt:
+        patched, n = re.subn(r"(u32\s+discharging_max_duration_ms)(?!\s*;)",
+                             r"\1;", txt, count=1)
+        if n != 1:
+            raise SystemExit("charger-manager.h: discharging_max_duration_ms field not found")
+        txt = patched
 
     old_guard = "#elif CONFIG_BESTSERVICE_CHARGER_MANAGER"
     new_guard = "#elif defined(CONFIG_BESTSERVICE_CHARGER_MANAGER)"
