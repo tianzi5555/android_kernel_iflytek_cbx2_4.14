@@ -223,3 +223,22 @@ def patch_charger_manager_h(txt):
     return txt
 
 patch_file("include/linux/power/charger-manager.h", patch_charger_manager_h)
+# 9. Some SPRD vendor directories include their own headers with a bare
+#    `#include "sfp.h"` / `"sprd_dfs_trace.h"` and rely on the Android build
+#    having added the directory to the include path. `subdir-ccflags-y` covers
+#    the directory and all of its subdirectories in kbuild.
+def ensure_local_include(rel_makefile):
+    def _patch(txt):
+        if "subdir-ccflags-y" in txt:
+            return txt
+        return txt + "\nsubdir-ccflags-y += -I$(srctree)/$(src)\n"
+    patch_file(rel_makefile, _patch)
+
+for _mk in (
+    "drivers/staging/sprd/Makefile",
+    "drivers/staging/sprd/sfp/Makefile",
+):
+    try:
+        ensure_local_include(_mk)
+    except SystemExit:
+        print("skip (missing): " + _mk)
