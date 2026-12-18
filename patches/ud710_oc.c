@@ -579,7 +579,6 @@ static const struct attribute_group ud710_oc_group = {
 
 static int __init ud710_oc_init(void)
 {
-	struct clk *gpll;
 	int ret;
 
 	top_dvfs   = ioremap(TOP_DVFS_BASE, 0x1000);
@@ -597,51 +596,17 @@ static int __init ud710_oc_init(void)
 	}
 
 	/*
-	 * Raising the ceiling needs no extra OPP rows: the existing top gear simply
-	 * points at an MPLL hardware index whose divider we reprogram, so the gear
-	 * runs faster while keeping its original voltage gear (no over-voltage).
+	 * SAFETY: do NOT touch any clock/voltage here.
 	 *
-	 * Index used by the TOP gear, decoded from the factory DTB dvfs tables
-	 * (work/dtb_out/cur_0.dts):
-	 *   lit-core-dvfs-tbl (7 cols sel div gear scu periph gic mpll) -> mpll max 5
-	 *       614.4 768 962 1144 1228.8 1482 1534 1716 1820 MHz  <->  idx 0..5
-	 *   big-core-dvfs-tbl (8 cols ... mpll gic)                   -> mpll max 3
-	 *       1228.8 1482 1534 1742 1794 1820 MHz                <->  idx 0..3
-	 *
-	 * Default is the conservative "public preset" step:
-	 *   A55 top 1820 -> 1976 MHz  (MPLL0 idx5)
-	 *   A75 top 1820 -> 2028 MHz  (MPLL1 idx3)
-	 * The remaining slots are unused by the tables and are pre-filled so the
-	 * user can switch to 2106 / 2184 / 2314 MHz at runtime.
+	 * Programming MPLL/GPLL at late_initcall changes dividers that the DVFS
+	 * hardware may already be using, i.e. a live clock change while CPUs are
+	 * online and the DVFS state machine thinks the old OPP is active. That
+	 * panic'd this device on the previous build (sysdump path right after
+	 * "run init"). All tuning is therefore opt-in from user space:
+	 *   echo "<8 MHz values>" > /sys/kernel/ud710_oc/cpu1_mpll_mhz
+	 * (A75 top gear = MPLL1 index 3, A55 top gear = MPLL0 index 5)
 	 */
-	writel(mhz_to_mpll_reg(1976), mpll0_base + MPLL0_IDX_OFF + 5 * 4);
-	writel(mhz_to_mpll_reg(2106), mpll0_base + MPLL0_IDX_OFF + 6 * 4);
-	writel(mhz_to_mpll_reg(2106), mpll0_base + MPLL0_IDX_OFF + 7 * 4);
-
-	writel(mhz_to_mpll_reg(2028), mpll1_base + MPLL1_IDX_OFF + 3 * 4);
-	writel(mhz_to_mpll_reg(2106), mpll1_base + MPLL1_IDX_OFF + 4 * 4);
-	writel(mhz_to_mpll_reg(2184), mpll1_base + MPLL1_IDX_OFF + 5 * 4);
-	writel(mhz_to_mpll_reg(2314), mpll1_base + MPLL1_IDX_OFF + 6 * 4);
-	writel(mhz_to_mpll_reg(2314), mpll1_base + MPLL1_IDX_OFF + 7 * 4);
-
-	/* Raise GPLL from 800 MHz -> 960 MHz for GPU top OPP (idx 10) */
-	gpll = __clk_lookup("gpll");
-	if (gpll) {
-		ret = clk_set_rate(gpll, 960000000UL);
-		pr_info("gpll set 960MHz ret=%d rate=%lu\n",
-			ret, clk_get_rate(gpll));
-	} else {
-		pr_warn("gpll clk not found\n");
-	}
-
-	/* Populate DCDC_MM grade 3 with 850 mV (available if user switches gpu_core_vol_idx) */
-	{
-		u32 v1 = readl(top_dvfs + TOP_DCDC_MM_VOLT1);
-		u32 raw850 = (850000U + 1562U) / 3125U; /* 272 = 0x110 */
-
-		writel((v1 & ~0x1ffU) | raw850, top_dvfs + TOP_DCDC_MM_VOLT1);
-	}
-
+	pr_info("ud710_oc ready (passive): only sysfs nodes registered, no clock/voltage writes\n");
 	oc_kobj = kobject_create_and_add("ud710_oc", kernel_kobj);
 	if (!oc_kobj)
 		return -ENOMEM;
@@ -652,7 +617,7 @@ static int __init ud710_oc_init(void)
 		return ret;
 	}
 
-	pr_info("initialized (/sys/kernel/ud710_oc): A55 idx5=1976MHz A75 idx3=2028MHz GPU_GPLL=960MHz\n");
+	pr_info("initialized (/sys/kernel/ud710_oc): passive mode, tuning is opt-in\n");
 	return 0;
 }
 late_initcall(ud710_oc_init);
