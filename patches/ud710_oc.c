@@ -597,26 +597,31 @@ static int __init ud710_oc_init(void)
 	}
 
 	/*
-	 * The cpufreq dvfs-tbl maps its TOP gear to MPLL hardware index 5
-	 * (verified from the factory DTB: A75 OPP list 1228/1482/1534/1742/1794/1820
-	 *  <-> mpll column values 0..5; A55 list ends at 1820 on index 5 too).
+	 * Raising the ceiling needs no extra OPP rows: the existing top gear simply
+	 * points at an MPLL hardware index whose divider we reprogram, so the gear
+	 * runs faster while keeping its original voltage gear (no over-voltage).
 	 *
-	 * So raising the ceiling does NOT need extra OPP rows in the DTB: we simply
-	 * reprogram hardware index 5 to a faster divide value, and the existing top
-	 * gear starts running faster while keeping its original voltage gear
-	 * (= no over-voltage, which is exactly what we want).
+	 * Index used by the TOP gear, decoded from the factory DTB dvfs tables
+	 * (work/dtb_out/cur_0.dts):
+	 *   lit-core-dvfs-tbl (7 cols sel div gear scu periph gic mpll) -> mpll max 5
+	 *       614.4 768 962 1144 1228.8 1482 1534 1716 1820 MHz  <->  idx 0..5
+	 *   big-core-dvfs-tbl (8 cols ... mpll gic)                   -> mpll max 3
+	 *       1228.8 1482 1534 1742 1794 1820 MHz                <->  idx 0..3
 	 *
-	 * Default here is the conservative "public preset" step:
-	 *   A55 top 1820 -> 1976 MHz,  A75 top 1820 -> 2028 MHz
-	 * Index 6/7 are unused spare slots, pre-filled so the user can switch to
-	 * 2106 / 2314 MHz from /sys/kernel/ud710_oc/ at runtime.
+	 * Default is the conservative "public preset" step:
+	 *   A55 top 1820 -> 1976 MHz  (MPLL0 idx5)
+	 *   A75 top 1820 -> 2028 MHz  (MPLL1 idx3)
+	 * The remaining slots are unused by the tables and are pre-filled so the
+	 * user can switch to 2106 / 2184 / 2314 MHz at runtime.
 	 */
 	writel(mhz_to_mpll_reg(1976), mpll0_base + MPLL0_IDX_OFF + 5 * 4);
 	writel(mhz_to_mpll_reg(2106), mpll0_base + MPLL0_IDX_OFF + 6 * 4);
 	writel(mhz_to_mpll_reg(2106), mpll0_base + MPLL0_IDX_OFF + 7 * 4);
 
-	writel(mhz_to_mpll_reg(2028), mpll1_base + MPLL1_IDX_OFF + 5 * 4);
-	writel(mhz_to_mpll_reg(2184), mpll1_base + MPLL1_IDX_OFF + 6 * 4);
+	writel(mhz_to_mpll_reg(2028), mpll1_base + MPLL1_IDX_OFF + 3 * 4);
+	writel(mhz_to_mpll_reg(2106), mpll1_base + MPLL1_IDX_OFF + 4 * 4);
+	writel(mhz_to_mpll_reg(2184), mpll1_base + MPLL1_IDX_OFF + 5 * 4);
+	writel(mhz_to_mpll_reg(2314), mpll1_base + MPLL1_IDX_OFF + 6 * 4);
 	writel(mhz_to_mpll_reg(2314), mpll1_base + MPLL1_IDX_OFF + 7 * 4);
 
 	/* Raise GPLL from 800 MHz -> 960 MHz for GPU top OPP (idx 10) */
@@ -647,7 +652,7 @@ static int __init ud710_oc_init(void)
 		return ret;
 	}
 
-	pr_info("initialized (/sys/kernel/ud710_oc): top gear A55=1976MHz A75=2028MHz GPU_GPLL=960MHz\n");
+	pr_info("initialized (/sys/kernel/ud710_oc): A55 idx5=1976MHz A75 idx3=2028MHz GPU_GPLL=960MHz\n");
 	return 0;
 }
 late_initcall(ud710_oc_init);
