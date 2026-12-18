@@ -224,6 +224,23 @@ jobs:
           git commit -m "ci: build log (${{ job.status }})" || true
           git push --force origin HEAD:refs/heads/ci-log || true
 
+      # Release-asset downloads from the CDN are heavily throttled on some
+      # networks, while api.github.com stays fast. Publish an xz-compressed copy
+      # on a dedicated branch so it can be fetched through the Contents API.
+      - name: Publish compressed Image to ci-image branch (success only)
+        if: success()
+        run: |
+          xz -9 -T0 -c "$KSRC/arch/arm64/boot/Image" > Image.xz
+          xz -9 -T0 -c "$KSRC/System.map" > System.map.xz 2>/dev/null || true
+          cp "$KSRC/.config" dot_config 2>/dev/null || true
+          ls -l Image.xz System.map.xz dot_config 2>/dev/null || true
+          git config user.name  "ci-bot"
+          git config user.email "ci-bot@users.noreply.github.com"
+          git checkout -B ci-image
+          git add -f Image.xz System.map.xz dot_config
+          git commit -m "ci: image $GITHUB_SHA" || true
+          git push --force origin HEAD:refs/heads/ci-image || true
+
       - name: Create Release with Image (success only)
         if: success()
         run: |
