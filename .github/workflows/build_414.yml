@@ -118,7 +118,8 @@ jobs:
             cp patches/ud710_oc.c "$KSRC/drivers/soc/sprd/ud710_oc.c"
             python3 patches/apply_patches.py "$KSRC"
             python3 patches/fix_kconfig.py "$KSRC"
-            cp config/cbx2_414.config "$KSRC/.config"
+            : > "$KSRC/.scmversion"
+          cp config/cbx2_414.config "$KSRC/.config"
             echo "== step: apply patches END OK =="
           } 2>&1 | tee -a "$LOG"
 
