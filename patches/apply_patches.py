@@ -148,21 +148,10 @@ def patch_module_c(txt):
     assert old_bad in txt, "bad_version block not found"
     txt = txt.replace(old_bad, new_bad, 1)
 
-    old_magic = """\tif (has_crcs) {
-\t\tamagic += strcspn(amagic, " ");
-\t\tbmagic += strcspn(bmagic, " ");
-\t}"""
-    new_magic = """#ifdef CONFIG_UD710_ALLOW_VENDOR_KO
-\tamagic += strcspn(amagic, " ");
-\tbmagic += strcspn(bmagic, " ");
-#else
-\tif (has_crcs) {
-\t\tamagic += strcspn(amagic, " ");
-\t\tbmagic += strcspn(bmagic, " ");
-\t}
-#endif"""
-    assert old_magic in txt, "same_magic block not found"
-    txt = txt.replace(old_magic, new_magic, 1)
+    # NOTE: same_magic() is intentionally left untouched. Relaxing it lets
+    # vendor modules load with a mismatched vermagic, which is an ABI hazard.
+    # Instead the workflow makes the built vermagic byte-identical to the
+    # factory string, so only CRC mismatches need tolerating.
     return txt
 
 patch_file("kernel/module.c", patch_module_c)
