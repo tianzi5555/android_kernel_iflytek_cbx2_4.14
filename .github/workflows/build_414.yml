@@ -146,6 +146,20 @@ jobs:
             echo "== step: configure END OK =="
           } 2>&1 | tee -a "$LOG"
 
+      # scripts/setlocalversion appends "+" when the tree is dirty, which would
+      # make the built vermagic "4.14.98-gab0da1b3c98f-dirty+" and no longer
+      # byte-identical to the factory one. Commit the patched tree so it is clean.
+      - name: Make tree clean (exact factory vermagic)
+        run: |
+          cd "$KSRC"
+          git -c user.email=ci@local -c user.name=ci add -A
+          git -c user.email=ci@local -c user.name=ci commit -q -m "cbx2 oc patches" || true
+          git status --porcelain | head -5
+          grep -E '^(VERSION|PATCHLEVEL|SUBLEVEL)' Makefile
+          make ARCH=arm64 CROSS_COMPILE="$PREFIX" -s kernelrelease 2>/dev/null | tail -1 || true
+        env:
+          PREFIX: aarch64-linux-
+
       - name: Compile Image
         id: compile
         run: |
