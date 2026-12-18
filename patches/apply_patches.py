@@ -200,3 +200,25 @@ def patch_devfreq_makefile(txt):
     return txt + "\nsubdir-ccflags-y += -I$(srctree)/$(src)\n"
 
 patch_file("drivers/devfreq/sprd/Makefile", patch_devfreq_makefile)
+# 8. include/linux/power/charger-manager.h has two genuine defects that the
+#    Android build papered over:
+#      a) a struct member missing its semicolon:
+#           u32 discharging_max_duration_ms
+#           u32 charge_voltage_max;
+#      b) `#elif CONFIG_BESTSERVICE_CHARGER_MANAGER` uses an undefined macro,
+#         which trips -Werror=undef.
+def patch_charger_manager_h(txt):
+    old_field = "\tu32 discharging_max_duration_ms\n\tu32 charge_voltage_max;"
+    new_field = "\tu32 discharging_max_duration_ms;\n\tu32 charge_voltage_max;"
+    if old_field in txt:
+        txt = txt.replace(old_field, new_field, 1)
+    elif new_field not in txt:
+        raise SystemExit("charger-manager.h: discharging_max_duration_ms field not found")
+
+    old_guard = "#elif CONFIG_BESTSERVICE_CHARGER_MANAGER"
+    new_guard = "#elif defined(CONFIG_BESTSERVICE_CHARGER_MANAGER)"
+    if old_guard in txt:
+        txt = txt.replace(old_guard, new_guard, 1)
+    return txt
+
+patch_file("include/linux/power/charger-manager.h", patch_charger_manager_h)
