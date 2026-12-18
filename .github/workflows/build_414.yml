@@ -1,4 +1,4 @@
-﻿name: Build CB-X2 4.14.98 OC Kernel
+name: Build CB-X2 4.14.98 OC Kernel
 
 permissions:
   contents: write
@@ -196,11 +196,11 @@ jobs:
             echo '```'
             echo "## error lines (grep)"
             echo '```'
-            grep -n -E "(: error:|Error [0-9]|No space left|Killed|undefined reference|collect2|not found)" build.log 2>/dev/null | tail -n 40 || true
+            grep -n -i -E "error|warning: .*\[-W" build.log 2>/dev/null | tail -n 60 || true
             echo '```'
             echo "## tail of build.log (last 1200 lines)"
             echo '```'
-            tail -n 1200 build.log 2>/dev/null || echo "(no build.log produced)"
+            tail -n 3000 build.log 2>/dev/null || echo "(no build.log produced)"
             echo '```'
           } > LAST_BUILD.md
           git config user.name  "ci-bot"
