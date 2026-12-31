@@ -509,13 +509,13 @@ static ssize_t status_show(struct kobject *kobj,
 {
 	struct clk *gpll = clk_get(NULL, "gpll");
 	unsigned long gpll_mhz = 0;
-
-	if (!IS_ERR_OR_NULL(gpll))
-		gpll_mhz = clk_get_rate(gpll) / 1000000UL;
 	u32 lit_idx, big_idx, scu_idx, gpu_idx, gpu_cgm, gpu_vdbg, mm_v0, mm_v1;
 	u32 mm_g[4], gpu_core_sel, gpu_core_div, gpu_cur_mhz = 0;
 	u32 gpu_v_idx;
 	static const u32 gpu_parent_mhz[6] = {26, 384, 512, 614, 768, 0};
+
+	if (!IS_ERR_OR_NULL(gpll))
+		gpll_mhz = clk_get_rate(gpll) / 1000000UL;
 
 	mutex_lock(&oc_lock);
 	lit_idx = readl(apcpu_dvfs + APCPU_LIT_WORK_CFG) & 0xf;
