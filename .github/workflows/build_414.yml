@@ -237,6 +237,10 @@ jobs:
             echo '```'
             cat steps.log 2>/dev/null || echo "(no steps.log)"
             echo '```'
+            echo "## module build log (last 200 lines)"
+            echo '```'
+            tail -n 200 module.log 2>/dev/null || echo "(no module.log)"
+            echo '```'
             echo "## error lines (grep)"
             echo '```'
             grep -n -i -E "error|warning: .*\[-W" build.log 2>/dev/null | tail -n 60 || true
