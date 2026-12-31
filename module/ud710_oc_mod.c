@@ -7,6 +7,7 @@
 
 #include <linux/clk.h>
 #include <linux/clk-provider.h>
+#include <linux/err.h>
 #include <linux/init.h>
 #include <linux/io.h>
 #include <linux/kernel.h>
@@ -352,12 +353,13 @@ static ssize_t gpu_gpll_mhz_show(struct kobject *kobj,
 				 struct kobj_attribute *attr, char *buf)
 {
 	struct clk *gpll = clk_get(NULL, "gpll");
-	unsigned long rate = gpll ? clk_get_rate(gpll) : 0;
-	unsigned long mhz = rate / 1000000UL;
+	unsigned long rate = 0;
 
-	if (gpll)
+	if (!IS_ERR_OR_NULL(gpll)) {
+		rate = clk_get_rate(gpll);
 		clk_put(gpll);
-	return scnprintf(buf, PAGE_SIZE, "%lu\n", mhz);
+	}
+	return scnprintf(buf, PAGE_SIZE, "%lu\n", rate / 1000000UL);
 }
 
 static ssize_t gpu_gpll_mhz_store(struct kobject *kobj,
@@ -368,7 +370,7 @@ static ssize_t gpu_gpll_mhz_store(struct kobject *kobj,
 	unsigned int mhz;
 	int ret;
 
-	if (!gpll)
+	if (IS_ERR_OR_NULL(gpll))
 		return -ENODEV;
 	if (kstrtouint(buf, 0, &mhz))
 		return -EINVAL;
@@ -506,7 +508,10 @@ static ssize_t status_show(struct kobject *kobj,
 			   struct kobj_attribute *attr, char *buf)
 {
 	struct clk *gpll = clk_get(NULL, "gpll");
-	unsigned long gpll_mhz = gpll ? (clk_get_rate(gpll) / 1000000UL) : 0;
+	unsigned long gpll_mhz = 0;
+
+	if (!IS_ERR_OR_NULL(gpll))
+		gpll_mhz = clk_get_rate(gpll) / 1000000UL;
 	u32 lit_idx, big_idx, scu_idx, gpu_idx, gpu_cgm, gpu_vdbg, mm_v0, mm_v1;
 	u32 mm_g[4], gpu_core_sel, gpu_core_div, gpu_cur_mhz = 0;
 	u32 gpu_v_idx;
@@ -522,7 +527,7 @@ static ssize_t status_show(struct kobject *kobj,
 	mm_v0 = readl(top_dvfs + TOP_DCDC_MM_VOLT0);
 	mm_v1 = readl(top_dvfs + TOP_DCDC_MM_VOLT1);
 	mutex_unlock(&oc_lock);
-	if (gpll)
+	if (!IS_ERR_OR_NULL(gpll))
 		clk_put(gpll);
 
 	mm_g[0] = ((mm_v0 & 0x1ff) * 3125U) / 1000U;
