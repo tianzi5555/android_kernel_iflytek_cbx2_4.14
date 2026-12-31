@@ -476,8 +476,7 @@ static ssize_t thermal_otp_c_show(struct kobject *kobj,
 {
 	u32 ctrl = readl(aon_apb + AON_OVERHEAT_CTRL);
 
-	return scnprintf(buf, PAGE_SIZE, "aon_overheat_ctrl=0x%x
-", ctrl & 0xff);
+	return scnprintf(buf, PAGE_SIZE, "aon_overheat_ctrl=0x%x\n", ctrl & 0xff);
 }
 
 static ssize_t thermal_otp_c_store(struct kobject *kobj,
