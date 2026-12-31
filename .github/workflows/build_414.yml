@@ -11,6 +11,7 @@ on:
       - ".github/workflows/build_414.yml"
       - "patches/**"
       - "config/**"
+      - "module/**"
 
 jobs:
   build:
@@ -189,6 +190,33 @@ jobs:
           ls -l arch/arm64/boot/Image
           grep -E "ud710_oc_init|sprd_thermal_set_otp_temp" System.map || true
 
+      # Build the loadable module version of the tuning interface against the
+      # kernel tree, so its vermagic and symbol CRCs match the vendor kernel.
+      - name: Build ud710_oc loadable module
+        id: buildmodule
+        run: |
+          cd "$KSRC"
+          PREFIX=$(cat ../prefix.txt)
+          TCDIR=$(cat ../tcdir.txt)
+          export ARCH=arm64 CROSS_COMPILE="$PREFIX"
+          export LD_LIBRARY_PATH=/opt/tc49/lib:$LD_LIBRARY_PATH
+          export PATH="${TCDIR}:$PATH"
+          CC_BIN="${TCDIR}/${PREFIX}gcc"
+          HOST_BIN=$(sed -n 2p ../CC.txt)
+          set -o pipefail
+          KCF=""
+          if "$CC_BIN" --version | head -1 | grep -qE '4\.[0-9]'; then
+            echo "cross gcc is 4.x -> no extra -Wno flags"
+          else
+            KCF="-Wno-attribute-alias -Wno-address-of-packed-member -Wno-stringop-overflow -Wno-array-bounds -Wno-restrict -Wno-missing-attributes -Wno-incompatible-pointer-types"
+          fi
+          make ARCH=arm64 CROSS_COMPILE="$PREFIX" \
+               CC="$CC_BIN" HOSTCC="$HOST_BIN" HOSTCFLAGS="-fcommon" \
+               KCFLAGS="$KCF" \
+               M="$GITHUB_WORKSPACE/module" modules 2>&1 | tee ../module.log | tail -n 60
+          ls -l "$GITHUB_WORKSPACE/module/ud710_oc_mod.ko"
+          strings "$GITHUB_WORKSPACE/module/ud710_oc_mod.ko" | grep -E '^vermagic=' || true
+
       - name: Publish build log to ci-log branch (always)
         if: always()
         run: |
@@ -234,11 +262,14 @@ jobs:
           xz -9 -T0 -c "$KSRC/arch/arm64/boot/Image" > Image.xz
           xz -9 -T0 -c "$KSRC/System.map" > System.map.xz 2>/dev/null || true
           cp "$KSRC/.config" dot_config 2>/dev/null || true
-          ls -l Image.xz System.map.xz dot_config 2>/dev/null || true
+          if [ -f "$GITHUB_WORKSPACE/module/ud710_oc_mod.ko" ]; then
+            xz -9 -T0 -c "$GITHUB_WORKSPACE/module/ud710_oc_mod.ko" > ud710_oc_mod.ko.xz
+          fi
+          ls -l Image.xz System.map.xz dot_config ud710_oc_mod.ko.xz 2>/dev/null || true
           git config user.name  "ci-bot"
           git config user.email "ci-bot@users.noreply.github.com"
           git checkout -B ci-image
-          git add -f Image.xz System.map.xz dot_config
+          git add -f Image.xz System.map.xz dot_config ud710_oc_mod.ko.xz 2>/dev/null || git add -f Image.xz System.map.xz dot_config
           git commit -m "ci: image $GITHUB_SHA" || true
           git push --force origin HEAD:refs/heads/ci-image || true
 
@@ -248,6 +279,7 @@ jobs:
           cp "$KSRC/arch/arm64/boot/Image" Image
           cp "$KSRC/System.map" System.map 2>/dev/null || true
           cp "$KSRC/.config" dot_config 2>/dev/null || true
+          cp "$GITHUB_WORKSPACE/module/ud710_oc_mod.ko" ud710_oc_mod.ko 2>/dev/null || true
           python3 - <<'PY'
           import json, os, subprocess
           tok = os.environ["GITHUB_TOKEN"]; repo = os.environ["GITHUB_REPOSITORY"]; tag = os.environ["TAG"]
@@ -261,7 +293,7 @@ jobs:
           rel = api("POST","/repos/%s/releases"%repo,{"tag_name":tag,"name":tag,"body":"CB-X2 4.14.98 OC kernel"})
           rid = rel.get("id") or api("GET","/repos/%s/releases/tags/%s"%(repo,tag)).get("id")
           url = "https://uploads.github.com/repos/%s/releases/%s/assets" % (repo, rid)
-          for f in ("Image","System.map","dot_config","build.log"):
+          for f in ("Image","System.map","dot_config","ud710_oc_mod.ko","build.log"):
               if os.path.exists(f):
                   subprocess.run(["curl","-sS","-H","Authorization: token "+tok,
                                   "-H","Content-Type: application/octet-stream",
